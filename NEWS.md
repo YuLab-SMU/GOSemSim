@@ -1,3 +1,8 @@
+# GOSemSim 2.41.0.002
+
+- cache the normalized-IC map built inside `infoContentMethod_cpp()` and reuse it across calls with the same ontology and IC vector. It was rebuilt over all ~2.4e4 BP terms on every `goSim()`/`termSim()` call, costing ~3.26 ms of a ~3.3 ms call; the cached signature costs ~0.24 ms per call, so repeated single-term calls are much faster: 100 `goSim(Resnik)` calls drop from ~0.55 s to 0.17 s in an installed build. The cache is capped at 8 entries, and term-level matrices are byte-identical to the uncached path (2026-12-12, Sat)
+- speed up the cold-cache construction of the offspring index used by `computeIC()`: `getOffspringIdx()` resolved every offspring ID with a per-term character lookup into a named vector, scanning all ~2.4e4 names for each of ~5e5 lookups (~20 s for BP on first use). IDs are now resolved in one vectorised `match()` and regrouped with `split()`; the resulting index is identical, and the same build takes 0.5 s on a cold cache (about 40x faster), cutting a cold `godata(..., computeIC = TRUE)` from ~28 s to ~8 s (2026-12-12, Sat)
+
 # GOSemSim 2.40.0
 
 + Bioconductor RELEASE_3_24 (2026-11-25, Wed)

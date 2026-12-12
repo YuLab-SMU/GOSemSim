@@ -47,6 +47,37 @@ test_that("IC based methods work for the other ontologies", {
     }
 })
 
+test_that("repeated IC calls reuse the prepared map without changing results", {
+    ## The normalized-IC map is cached inside the compiled code and keyed by
+    ## the IC vector and ontology. A cache hit must return exactly the same
+    ## values as the first (cold) call.
+    hsGO <- godata(annoDb = "org.Hs.eg.db", ont = "BP", computeIC = TRUE)
+    go <- c("GO:0006954", "GO:0006952", "GO:0006412")
+
+    first <- termSim(go, go, hsGO, method = "Resnik")
+    for (i in 1:5) {
+        expect_identical(termSim(go, go, hsGO, method = "Resnik"), first)
+    }
+})
+
+test_that("the offspring index keeps exact per-term content", {
+    ## getOffspringIdx() used a per-term character lookup into a named
+    ## vector, which cost ~20 s for BP on a cold cache. The vectorised
+    ## match() + split() route must be byte-identical, including empty
+    ## entries for terms without offspring and IDs absent from GO.db.
+    goids <- c("GO:0008150", "GO:0006954", "GO:0006412",
+               "GO:0000001", "GO:9999999")
+    off <- GOSemSim:::getOffsprings("BP")
+    pos <- stats::setNames(seq_along(goids), goids)
+    expected <- lapply(goids, function(id) {
+        ids <- off[[id]]
+        if (is.null(ids)) integer(0) else as.integer(stats::na.omit(pos[ids]))
+    })
+    names(expected) <- goids
+
+    expect_identical(GOSemSim:::getOffspringIdx("BP", goids), expected)
+})
+
 test_that("every annotated term gets an IC", {
     ## computeIC() used to take its term universe from the `gotbl` table shipped
     ## in data/, which was last rebuilt in 2021. Any term GO.db added since then

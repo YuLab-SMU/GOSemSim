@@ -1,4 +1,8 @@
 #include <Rcpp.h>
+#include <cstdint>
+#include <cstring>
+#include <unordered_map>
+#include <utility>
 
 #define LOG_LEVEL 0
 
@@ -39,6 +43,57 @@ double go_dist_Rel( double mica, double ic1, double ic2, double mic )
   return 2 * mica/(ic1+ic2) * (1-exp(-mica*mic));
 }
 
+typedef std::string term_id_t;
+typedef std::set<term_id_t> term_set_t;
+typedef std::map<term_id_t, double> ic_map_t;
+
+struct PreparedIC {
+  ic_map_t normIcMap;
+  double mic;
+};
+
+// Building the normalized-IC map costs ~3 ms for the ~2.4e4 BP terms and is
+// repeated on every goSim()/termSim() call with the same semData, even though
+// the map depends only on the IC vector and the ontology. Cache it inside the
+// compiled code, keyed by a cheap signature of those inputs. The cache is
+// capped so that working with several annotation sets cannot grow it without
+// bound.
+static std::unordered_map< std::string, PreparedIC > IC_PREPARE_CACHE;
+
+static std::string ic_signature(Rcpp::StringVector& names,
+                                Rcpp::NumericVector& ic,
+                                const std::string& ont) {
+  std::uint64_t h = 14695981039346656037ULL;
+  const std::uint64_t prime = 1099511628211ULL;
+  const auto mix = [&](unsigned char c) { h ^= c; h *= prime; };
+  for (std::size_t i = 0; i < ont.size(); i++) mix((unsigned char)ont[i]);
+  mix('\0');
+  // Length plus the first and last name identify the term universe well
+  // enough once every IC value is folded in below; walking all names here
+  // with STRING_ELT/CHAR would itself cost more than rebuilding the map.
+  mix((unsigned char)(names.size() & 0xFF));
+  mix((unsigned char)((names.size() >> 8) & 0xFF));
+  mix((unsigned char)((names.size() >> 16) & 0xFF));
+  if (names.size() > 0) {
+    for (R_xlen_t k : {(R_xlen_t)0, names.size() - 1}) {
+      SEXP s = STRING_ELT(names, k);
+      const char* p = CHAR(s);
+      const int len = LENGTH(s);
+      for (int j = 0; j < len; j++) mix((unsigned char)p[j]);
+      mix('\0');
+    }
+  }
+  // One 64-bit fold per value: cheap, and the IC vector is what actually
+  // determines the normalized map.
+  const double* values = REAL(ic);
+  for (R_xlen_t i = 0; i < ic.size(); i++) {
+    std::uint64_t bits;
+    std::memcpy(&bits, values + i, sizeof(bits));
+    h ^= bits + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+  }
+  return std::to_string(h);
+}
+
 // [[Rcpp::export]]
 Rcpp::NumericMatrix infoContentMethod_cpp(
   Rcpp::StringVector&  id1_,
@@ -67,48 +122,51 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
     throw std::runtime_error( "Unknown GO distance method" );
   }
   
-  typedef std::string term_id_t;
-  typedef std::set<term_id_t> term_set_t;
-
-  // calculate the maximum IC and build the map of normalized IC
-  typedef std::map<term_id_t, double> ic_map_t;
-  ic_map_t normIcMap;
-  // more specific term, larger IC value.
-  // Normalized, all divide the most informative IC.
-  // all IC values range from 0(root node) to 1(most specific node)
+  Rcpp::StringVector icNames( ic_.names() );
+  const std::string sig = ic_signature(icNames, ic_, ont_);
+  ic_map_t* normIcMap = NULL;
   double mic = NA_REAL;
-  {
-    Rcpp::StringVector icNames( ic_.names() );
+
+  auto cached = IC_PREPARE_CACHE.find(sig);
+  if (cached != IC_PREPARE_CACHE.end()) {
+    normIcMap = &(cached->second.normIcMap);
+    mic = cached->second.mic;
+  } else {
+    PreparedIC prepared;
+    prepared.mic = NA_REAL;
+    // more specific term, larger IC value; normalize by the largest finite IC.
     for (std::size_t i=0; i < ic_.size(); i++ ) {
       const double cic = ic_[i];
       if ( Rcpp::NumericVector::is_na( cic ) || cic == R_PosInf ) continue;
-      if ( Rcpp::NumericVector::is_na( mic ) || mic < cic ) mic = cic;
+      if ( Rcpp::NumericVector::is_na( prepared.mic ) || prepared.mic < cic ) prepared.mic = cic;
     }
+    mic = prepared.mic;
     LOG_DEBUG( "mic=" << mic );
     for (std::size_t i=0; i < ic_.size(); i++ ) {
       const double cic = ic_[i];
       if ( Rcpp::NumericVector::is_na( cic ) || cic == R_PosInf ) continue;
-      normIcMap.insert( std::make_pair( (std::string) icNames[i], cic / mic ) );
+      prepared.normIcMap.insert( std::make_pair( (std::string) icNames[i], cic / mic ) );
     }
-  }
+    // set root node IC to 0
+    if(ont_ == "DO") {
+      prepared.normIcMap["DOID:4"] = 0;
+    } else if(ont_ == "BP") {
+      prepared.normIcMap["GO:0008150"] = 0;
+    } else if(ont_ == "CC") {
+      prepared.normIcMap["GO:0005575"] = 0;
+    } else if(ont_ == "MF") {
+      prepared.normIcMap["GO:0003674"] = 0;
+    } else if(ont_ == "MPO") {
+      prepared.normIcMap["MP:0000001"] = 0;
+    } else {
+      prepared.normIcMap["all"] = 0;
+    }
+    prepared.normIcMap["all"] = 0;
 
-  // set root node IC to 0
-  if(ont_ == "DO") {
-    normIcMap["DOID:4"] = 0;
-  } else if(ont_ == "BP") {
-    normIcMap["GO:0008150"] = 0;
-  } else if(ont_ == "CC") {
-    normIcMap["GO:0005575"] = 0;
-  } else if(ont_ == "MF") {
-    normIcMap["GO:0003674"] = 0;
-  } else if(ont_ == "MPO") {
-    normIcMap["MP:0000001"] = 0;
-  } else {
-    // seems to remove in GO.db 3.12.0
-    normIcMap["all"] = 0; 
+    if (IC_PREPARE_CACHE.size() >= 8) IC_PREPARE_CACHE.clear();
+    auto inserted = IC_PREPARE_CACHE.insert(std::make_pair(sig, std::move(prepared)));
+    normIcMap = &(inserted.first->second.normIcMap);
   }
-
-  normIcMap["all"] = 0; 
 
   // convert anc_ into map of sets
   typedef std::map<term_id_t, term_set_t> anc_map_t;
@@ -130,15 +188,15 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
   colnames(res) = id2_;
   for ( std::size_t i = 0; i < id1_.size(); i++ ) {
     const std::string id1_term = (std::string)id1_[i];
-    const ic_map_t::const_iterator iIcIt = normIcMap.find( id1_term );
-    if ( iIcIt != normIcMap.end() && iIcIt->second != 0 ) {
+    const ic_map_t::const_iterator iIcIt = normIcMap->find( id1_term );
+    if ( iIcIt != normIcMap->end() && iIcIt->second != 0 ) {
       const double iIc = iIcIt->second;
       LOG_DEBUG( "ic[" << id1_term << "]=" << iIc );
       const anc_map_t::const_iterator iAncsIt = ancMap.find( id1_term );
       for ( std::size_t j = 0; j < id2_.size(); j++ ) {
         const std::string id2_term = (std::string)id2_[j];
-        const ic_map_t::const_iterator jIcIt = normIcMap.find( id2_term );
-        if ( jIcIt != normIcMap.end() && jIcIt->second != 0 ) {
+        const ic_map_t::const_iterator jIcIt = normIcMap->find( id2_term );
+        if ( jIcIt != normIcMap->end() && jIcIt->second != 0 ) {
           const anc_map_t::const_iterator jAncsIt = ancMap.find( id2_term );
           // find common ancestors
           term_set_t commonAncs;
@@ -152,8 +210,8 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
           // Information Content of the most informative common ancestor (MICA)
           double mica = 0;
           for ( term_set_t::const_iterator termIt = commonAncs.begin(); termIt != commonAncs.end(); ++termIt ) {
-            ic_map_t::const_iterator ancIcIt = normIcMap.find( *termIt );
-            if ( ancIcIt != normIcMap.end() && mica < ancIcIt->second ) mica = ancIcIt->second; 
+            ic_map_t::const_iterator ancIcIt = normIcMap->find( *termIt );
+            if ( ancIcIt != normIcMap->end() && mica < ancIcIt->second ) mica = ancIcIt->second;
           }
           LOG_DEBUG( "mica(" << id1_term << "," << id2_term << ")=" << mica );
           res(i,j) = go_dist( mica, iIc, jIcIt->second, mic );

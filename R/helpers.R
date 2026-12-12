@@ -69,11 +69,18 @@ getOffspringIdx <- function(ont, goids) {
     res <- yulab.utils::get_cache_element("GOSemSim_offspring_idx", key)
     if (!is.null(res)) return(res)
     off <- getOffsprings(ont)
-    pos <- stats::setNames(seq_along(goids), goids)
-    idx <- lapply(goids, function(id) {
-        ids <- off[[id]]
-        if (is.null(ids)) integer(0) else as.integer(stats::na.omit(pos[ids]))
-    })
+
+    ## Resolve every offspring ID in one pass. The previous per-term
+    ## `pos[ids]` scanned the names of a 2.4e4-element vector linearly for
+    ## each of the ~5e5 lookups, which cost ~20 s for BP on a cold cache.
+    ## `match()` builds the lookup table once; `split()` restores the
+    ## per-term grouping. Empty entries (terms without offspring) and
+    ## offspring absent from `goids` are preserved exactly as before.
+    off_goids <- off[goids]
+    sizes <- lengths(off_goids)
+    idx <- split(match(unlist(off_goids, use.names = FALSE), goids),
+                 factor(rep.int(seq_along(goids), sizes), levels = seq_along(goids)))
+    idx <- lapply(idx, function(z) z[!is.na(z)])
     names(idx) <- goids
     e <- list()
     e[[key]] <- idx
