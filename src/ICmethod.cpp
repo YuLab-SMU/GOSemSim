@@ -1,8 +1,10 @@
 #include <Rcpp.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #define LOG_LEVEL 0
 
@@ -48,8 +50,12 @@ typedef std::set<term_id_t> term_set_t;
 typedef std::map<term_id_t, double> ic_map_t;
 
 struct PreparedIC {
-  ic_map_t normIcMap;
   double mic;
+  // The string-keyed map is only needed while preparing. At runtime every
+  // term is an integer index into ic_norm, so lookups and ancestor
+  // intersections allocate nothing and compare no strings.
+  std::unordered_map<term_id_t, int> idx;
+  std::vector<double> ic_norm;
 };
 
 // Building the normalized-IC map costs ~3 ms for the ~2.4e4 BP terms and is
@@ -121,16 +127,14 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
   else {
     throw std::runtime_error( "Unknown GO distance method" );
   }
-  
+
   Rcpp::StringVector icNames( ic_.names() );
   const std::string sig = ic_signature(icNames, ic_, ont_);
-  ic_map_t* normIcMap = NULL;
-  double mic = NA_REAL;
+  PreparedIC* prep = NULL;
 
   auto cached = IC_PREPARE_CACHE.find(sig);
   if (cached != IC_PREPARE_CACHE.end()) {
-    normIcMap = &(cached->second.normIcMap);
-    mic = cached->second.mic;
+    prep = &(cached->second);
   } else {
     PreparedIC prepared;
     prepared.mic = NA_REAL;
@@ -140,90 +144,152 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
       if ( Rcpp::NumericVector::is_na( cic ) || cic == R_PosInf ) continue;
       if ( Rcpp::NumericVector::is_na( prepared.mic ) || prepared.mic < cic ) prepared.mic = cic;
     }
-    mic = prepared.mic;
-    LOG_DEBUG( "mic=" << mic );
+    LOG_DEBUG( "mic=" << prepared.mic );
+
+    ic_map_t normIcMap;
     for (std::size_t i=0; i < ic_.size(); i++ ) {
       const double cic = ic_[i];
       if ( Rcpp::NumericVector::is_na( cic ) || cic == R_PosInf ) continue;
-      prepared.normIcMap.insert( std::make_pair( (std::string) icNames[i], cic / mic ) );
+      normIcMap.insert( std::make_pair( (std::string) icNames[i], cic / prepared.mic ) );
     }
     // set root node IC to 0
     if(ont_ == "DO") {
-      prepared.normIcMap["DOID:4"] = 0;
+      normIcMap["DOID:4"] = 0;
     } else if(ont_ == "BP") {
-      prepared.normIcMap["GO:0008150"] = 0;
+      normIcMap["GO:0008150"] = 0;
     } else if(ont_ == "CC") {
-      prepared.normIcMap["GO:0005575"] = 0;
+      normIcMap["GO:0005575"] = 0;
     } else if(ont_ == "MF") {
-      prepared.normIcMap["GO:0003674"] = 0;
+      normIcMap["GO:0003674"] = 0;
     } else if(ont_ == "MPO") {
-      prepared.normIcMap["MP:0000001"] = 0;
+      normIcMap["MP:0000001"] = 0;
     } else {
-      prepared.normIcMap["all"] = 0;
+      normIcMap["all"] = 0;
     }
-    prepared.normIcMap["all"] = 0;
+    normIcMap["all"] = 0;
+
+    // std::map iterates in key order, so indices are stable for a given IC.
+    int k = 0;
+    for (ic_map_t::const_iterator it = normIcMap.begin(); it != normIcMap.end(); ++it) {
+      prepared.idx.insert( std::make_pair(it->first, k) );
+      prepared.ic_norm.push_back( it->second );
+      k++;
+    }
 
     if (IC_PREPARE_CACHE.size() >= 8) IC_PREPARE_CACHE.clear();
     auto inserted = IC_PREPARE_CACHE.insert(std::make_pair(sig, std::move(prepared)));
-    normIcMap = &(inserted.first->second.normIcMap);
+    prep = &(inserted.first->second);
   }
 
-  // convert anc_ into map of sets
-  typedef std::map<term_id_t, term_set_t> anc_map_t;
-  anc_map_t ancMap;
-  {
-    Rcpp::StringVector goTerms( anc_.names() );
-    for (std::size_t i=0; i < anc_.size(); i++ ) {
-      const std::vector<std::string> ancVec = Rcpp::as<std::vector<std::string> >( anc_[i] );
-      term_set_t ancestors( ancVec.begin(), ancVec.end() );
-      // term itself is also considered an ancestor
-      ancestors.insert( (std::string)goTerms[i] );
-      ancMap.insert( std::make_pair( (std::string) goTerms[i], ancestors ) );
+  const double mic = prep->mic;
+  const std::vector<double>& icNorm = prep->ic_norm;
+
+  // Resolve ancestors once per queried term into sorted, deduplicated
+  // integer vectors. The old code built a std::set<std::string> per term
+  // and a fresh std::set for every intersection.
+  Rcpp::StringVector ancNames( anc_.names() );
+  std::unordered_map<std::string, int> ancPos;
+  ancPos.reserve(anc_.size());
+  std::vector< std::vector<int> > ancIdx(anc_.size());
+  for (std::size_t a = 0; a < anc_.size(); a++) {
+    const std::string term = (std::string)ancNames[a];
+    ancPos[term] = (int)a;
+    const std::vector<std::string> av = Rcpp::as<std::vector<std::string> >( anc_[a] );
+    std::vector<int> v;
+    v.reserve(av.size() + 1);
+    for (std::size_t b = 0; b < av.size(); b++) {
+      auto it = prep->idx.find(av[b]);
+      if (it != prep->idx.end()) v.push_back(it->second);
+    }
+    // term itself is also considered an ancestor
+    auto self = prep->idx.find(term);
+    if (self != prep->idx.end()) v.push_back(self->second);
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+    ancIdx[a] = v;
+  }
+
+  const std::size_t n1 = id1_.size();
+  const std::size_t n2 = id2_.size();
+  std::vector<int> qIdx1(n1, -1), qIdx2(n2, -1), qAnc1(n1, -1), qAnc2(n2, -1);
+  std::vector<double> qIc1(n1, NA_REAL), qIc2(n2, NA_REAL);
+  for (std::size_t i = 0; i < n1; i++) {
+    const std::string term = (std::string)id1_[i];
+    auto it = prep->idx.find(term);
+    if (it != prep->idx.end() && icNorm[it->second] != 0) {
+      qIdx1[i] = it->second;
+      qIc1[i] = icNorm[it->second];
+    }
+    auto ai = ancPos.find(term);
+    if (ai != ancPos.end()) qAnc1[i] = ai->second;
+  }
+  for (std::size_t i = 0; i < n2; i++) {
+    const std::string term = (std::string)id2_[i];
+    auto it = prep->idx.find(term);
+    if (it != prep->idx.end() && icNorm[it->second] != 0) {
+      qIdx2[i] = it->second;
+      qIc2[i] = icNorm[it->second];
+    }
+    auto ai = ancPos.find(term);
+    if (ai != ancPos.end()) qAnc2[i] = ai->second;
+  }
+
+  // buildGoMatrix() asks for the same vector on both axes; computing one
+  // triangle and mirroring halves the work for that common case.
+  bool symmetric = (n1 == n2);
+  if (symmetric) {
+    for (std::size_t i = 0; i < n1; i++) {
+      if ((std::string)id1_[i] != (std::string)id2_[i]) {
+        symmetric = false;
+        break;
+      }
     }
   }
+  static const std::vector<int> EMPTY_ANC;
 
-  Rcpp::NumericMatrix res( id1_.size(), id2_.size() );
-  // res.attr("dimnames") = Rcpp::Rcpp_list2( id1_, id2_ );
+  Rcpp::NumericMatrix res(n1, n2);
   rownames(res) = id1_;
   colnames(res) = id2_;
-  for ( std::size_t i = 0; i < id1_.size(); i++ ) {
-    const std::string id1_term = (std::string)id1_[i];
-    const ic_map_t::const_iterator iIcIt = normIcMap->find( id1_term );
-    if ( iIcIt != normIcMap->end() && iIcIt->second != 0 ) {
-      const double iIc = iIcIt->second;
-      LOG_DEBUG( "ic[" << id1_term << "]=" << iIc );
-      const anc_map_t::const_iterator iAncsIt = ancMap.find( id1_term );
-      for ( std::size_t j = 0; j < id2_.size(); j++ ) {
-        const std::string id2_term = (std::string)id2_[j];
-        const ic_map_t::const_iterator jIcIt = normIcMap->find( id2_term );
-        if ( jIcIt != normIcMap->end() && jIcIt->second != 0 ) {
-          const anc_map_t::const_iterator jAncsIt = ancMap.find( id2_term );
-          // find common ancestors
-          term_set_t commonAncs;
-          if ( iAncsIt != ancMap.end() && jAncsIt != ancMap.end() ) {
-            std::set_intersection( iAncsIt->second.begin(), iAncsIt->second.end(),
-                            jAncsIt->second.begin(), jAncsIt->second.end(),
-                            std::inserter( commonAncs, commonAncs.end() ) );
-          }
-          LOG_DEBUG( "n(commonAncs(" << id1_term << "," << id2_term << "))=" << commonAncs.size() );
 
-          // Information Content of the most informative common ancestor (MICA)
-          double mica = 0;
-          for ( term_set_t::const_iterator termIt = commonAncs.begin(); termIt != commonAncs.end(); ++termIt ) {
-            ic_map_t::const_iterator ancIcIt = normIcMap->find( *termIt );
-            if ( ancIcIt != normIcMap->end() && mica < ancIcIt->second ) mica = ancIcIt->second;
-          }
-          LOG_DEBUG( "mica(" << id1_term << "," << id2_term << ")=" << mica );
-          res(i,j) = go_dist( mica, iIc, jIcIt->second, mic );
+  for (std::size_t i = 0; i < n1; i++) {
+    if (qIdx1[i] < 0) {
+      for (std::size_t j = 0; j < n2; j++) res(i,j) = NA_REAL;
+      // A mirrored entry above the diagonal would normally be written by
+      // this row's j < i iteration; invalid rows skip that loop, so fill
+      // the transposed side explicitly.
+      if (symmetric) {
+        for (std::size_t j = 0; j < i; j++) res(j,i) = NA_REAL;
+      }
+      continue;
+    }
+    const std::vector<int>& a1 = qAnc1[i] >= 0 ? ancIdx[qAnc1[i]] : EMPTY_ANC;
+    const std::size_t jmax = symmetric ? i + 1 : n2;
+    for (std::size_t j = 0; j < jmax; j++) {
+      if (qIdx2[j] < 0) {
+        res(i,j) = NA_REAL;
+        continue;
+      }
+      const std::vector<int>& a2 = qAnc2[j] >= 0 ? ancIdx[qAnc2[j]] : EMPTY_ANC;
+
+      // Most informative common ancestor: two-pointer intersection of two
+      // sorted index vectors, with no per-pair allocation.
+      double mica = 0;
+      std::size_t x = 0, y = 0;
+      while (x < a1.size() && y < a2.size()) {
+        const int u = a1[x], v = a2[y];
+        if (u == v) {
+          if (icNorm[u] > mica) mica = icNorm[u];
+          x++; y++;
+        } else if (u < v) {
+          x++;
         } else {
-          res(i,j) = NA_REAL;
+          y++;
         }
       }
-    } else {
-      for ( std::size_t j = 0; j < id2_.size(); j++ ) {
-        res(i,j) = NA_REAL;
-      }
+      const double score = go_dist(mica, qIc1[i], qIc2[j], mic);
+      res(i,j) = score;
+      if (symmetric) res(j,i) = score;
     }
   }
-  return ( res );
+  return res;
 }

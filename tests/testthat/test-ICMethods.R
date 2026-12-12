@@ -60,6 +60,24 @@ test_that("repeated IC calls reuse the prepared map without changing results", {
     }
 })
 
+test_that("IC matrices keep NA for root and unknown terms on both triangles", {
+    ## The symmetric fast path computes only one triangle and mirrors it.
+    ## An invalid term must still produce NA on the mirrored side, not the
+    ## zero that an untouched R matrix cell would hold.
+    hsGO <- godata(annoDb = "org.Hs.eg.db", ont = "BP", computeIC = TRUE)
+    go <- c("GO:0006954", "GO:0008150", "GO:9999999")
+
+    m <- termSim(go, go, hsGO, method = "Resnik")
+    expect_true(is.na(m[1, 2]))
+    expect_true(is.na(m[2, 1]))
+    expect_true(is.na(m[1, 3]))
+    expect_true(is.na(m[3, 1]))
+
+    m2 <- termSim(go, head(go, 1), hsGO, method = "Resnik")
+    expect_true(is.na(m2[2, 1]))
+    expect_true(is.na(m2[3, 1]))
+})
+
 test_that("the offspring index keeps exact per-term content", {
     ## getOffspringIdx() used a per-term character lookup into a named
     ## vector, which cost ~20 s for BP on a cold cache. The vectorised
