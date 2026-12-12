@@ -47,6 +47,32 @@ test_that("IC based methods work for the other ontologies", {
     }
 })
 
+test_that("the prepared IC cache does not mix different term universes", {
+    ## Two IC vectors with equal values and equal first/last names used to
+    ## share one cache entry, so the second one silently reused the first
+    ## one's term set.
+    cpp <- GOSemSim:::infoContentMethod_cpp
+    ic1 <- setNames(c(1, 2, 2, 1), c("ROOT", "A", "B", "END"))
+    ic2 <- setNames(c(1, 2, 2, 1), c("ROOT", "B", "C", "END"))
+    anc <- list(A = "ROOT", B = "ROOT", C = "ROOT")
+
+    expect_true(is.finite(cpp("A", "B", anc, ic1, "Resnik", "BP")[1, 1]))
+    expect_true(is.na(cpp("A", "B", anc, ic2, "Resnik", "BP")[1, 1]))
+})
+
+test_that("HDO and HPO zero their root term", {
+    ## HDO and HPO used to fall through to a branch that zeroed a term
+    ## named "all", leaving the real root with a positive IC.
+    cpp <- GOSemSim:::infoContentMethod_cpp
+    roots <- c(DO = "DOID:4", HDO = "DOID:4", HPO = "HP:0000001",
+               MPO = "MP:0000001", BP = "GO:0008150")
+    for (ont in names(roots)) {
+        ic <- setNames(c(1, 2, 2), c(roots[[ont]], "A", "B"))
+        anc <- setNames(list(roots[[ont]], roots[[ont]]), c("A", "B"))
+        expect_equal(cpp("A", "B", anc, ic, "Resnik", ont)[1, 1], 0)
+    }
+})
+
 test_that("repeated IC calls reuse the prepared map without changing results", {
     ## The normalized-IC map is cached inside the compiled code and keyed by
     ## the IC vector and ontology. A cache hit must return exactly the same

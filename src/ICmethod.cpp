@@ -1,7 +1,5 @@
 #include <Rcpp.h>
 #include <algorithm>
-#include <cstdint>
-#include <cstring>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -46,7 +44,6 @@ double go_dist_Rel( double mica, double ic1, double ic2, double mic )
 }
 
 typedef std::string term_id_t;
-typedef std::set<term_id_t> term_set_t;
 typedef std::map<term_id_t, double> ic_map_t;
 
 struct PreparedIC {
@@ -59,46 +56,14 @@ struct PreparedIC {
 };
 
 // Building the normalized-IC map costs ~3 ms for the ~2.4e4 BP terms and is
-// repeated on every goSim()/termSim() call with the same semData, even though
-// the map depends only on the IC vector and the ontology. Cache it inside the
-// compiled code, keyed by a cheap signature of those inputs. The cache is
-// capped so that working with several annotation sets cannot grow it without
-// bound.
-static std::unordered_map< std::string, PreparedIC > IC_PREPARE_CACHE;
+// repeated on every goSim()/termSim() call with the same semData. Key the
+// cache by the IC vector itself: a slot access on GOSemSimDATA returns the
+// same SEXP every time, so the pointer is an exact identity with no hashing.
+// The preserved object keeps that address from being reused by R's GC.
+// The cache is capped so that working with many annotation sets cannot grow
+// it without bound.
+static std::unordered_map< SEXP, PreparedIC > IC_PREPARE_CACHE;
 
-static std::string ic_signature(Rcpp::StringVector& names,
-                                Rcpp::NumericVector& ic,
-                                const std::string& ont) {
-  std::uint64_t h = 14695981039346656037ULL;
-  const std::uint64_t prime = 1099511628211ULL;
-  const auto mix = [&](unsigned char c) { h ^= c; h *= prime; };
-  for (std::size_t i = 0; i < ont.size(); i++) mix((unsigned char)ont[i]);
-  mix('\0');
-  // Length plus the first and last name identify the term universe well
-  // enough once every IC value is folded in below; walking all names here
-  // with STRING_ELT/CHAR would itself cost more than rebuilding the map.
-  mix((unsigned char)(names.size() & 0xFF));
-  mix((unsigned char)((names.size() >> 8) & 0xFF));
-  mix((unsigned char)((names.size() >> 16) & 0xFF));
-  if (names.size() > 0) {
-    for (R_xlen_t k : {(R_xlen_t)0, names.size() - 1}) {
-      SEXP s = STRING_ELT(names, k);
-      const char* p = CHAR(s);
-      const int len = LENGTH(s);
-      for (int j = 0; j < len; j++) mix((unsigned char)p[j]);
-      mix('\0');
-    }
-  }
-  // One 64-bit fold per value: cheap, and the IC vector is what actually
-  // determines the normalized map.
-  const double* values = REAL(ic);
-  for (R_xlen_t i = 0; i < ic.size(); i++) {
-    std::uint64_t bits;
-    std::memcpy(&bits, values + i, sizeof(bits));
-    h ^= bits + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-  }
-  return std::to_string(h);
-}
 
 // [[Rcpp::export]]
 Rcpp::NumericMatrix infoContentMethod_cpp(
@@ -129,10 +94,10 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
   }
 
   Rcpp::StringVector icNames( ic_.names() );
-  const std::string sig = ic_signature(icNames, ic_, ont_);
+  SEXP icKey = ic_;
   PreparedIC* prep = NULL;
 
-  auto cached = IC_PREPARE_CACHE.find(sig);
+  auto cached = IC_PREPARE_CACHE.find(icKey);
   if (cached != IC_PREPARE_CACHE.end()) {
     prep = &(cached->second);
   } else {
@@ -153,7 +118,7 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
       normIcMap.insert( std::make_pair( (std::string) icNames[i], cic / prepared.mic ) );
     }
     // set root node IC to 0
-    if(ont_ == "DO") {
+    if(ont_ == "DO" || ont_ == "HDO") {
       normIcMap["DOID:4"] = 0;
     } else if(ont_ == "BP") {
       normIcMap["GO:0008150"] = 0;
@@ -163,8 +128,8 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
       normIcMap["GO:0003674"] = 0;
     } else if(ont_ == "MPO") {
       normIcMap["MP:0000001"] = 0;
-    } else {
-      normIcMap["all"] = 0;
+    } else if(ont_ == "HPO") {
+      normIcMap["HP:0000001"] = 0;
     }
     normIcMap["all"] = 0;
 
@@ -176,8 +141,13 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
       k++;
     }
 
-    if (IC_PREPARE_CACHE.size() >= 8) IC_PREPARE_CACHE.clear();
-    auto inserted = IC_PREPARE_CACHE.insert(std::make_pair(sig, std::move(prepared)));
+    if (IC_PREPARE_CACHE.size() >= 8) {
+      for (auto it = IC_PREPARE_CACHE.begin(); it != IC_PREPARE_CACHE.end(); ++it)
+        R_ReleaseObject(it->first);
+      IC_PREPARE_CACHE.clear();
+    }
+    R_PreserveObject(icKey);
+    auto inserted = IC_PREPARE_CACHE.insert(std::make_pair(icKey, std::move(prepared)));
     prep = &(inserted.first->second);
   }
 

@@ -1,3 +1,9 @@
+# GOSemSim 2.41.0.004
+
+- key the cached normalized-IC map by the IC vector itself instead of by a short signature. The signature used the ontology, vector length, first and last name and all IC values; two IC vectors with the same values and boundary names but different terms in the middle shared one entry, so the second dataset silently scored with the first one's term set. A slot access on `GOSemSimDATA` returns the same SEXP every time, so the pointer is an exact key at no hashing cost; cached vectors are preserved and released when the eight-entry cache is cleared. Two regression tests cover the collision and the HDO/HPO root terms below (2026-12-12, Sat)
+- zero the root term for HDO (`DOID:4`) and HPO (`HP:0000001`) in the IC measures. Both ontologies used to fall through to a branch that zeroed a term named `all`, leaving the real root with positive IC: with synthetic IC `root=1, A=2, B=2`, `Resnik(A,B)` was 0.5 instead of 0. The other five ontologies keep their existing root handling (2026-12-12, Sat)
+- drop the unused `term_set_t` alias left over from the old string-set intersection (2026-12-12, Sat)
+
 # GOSemSim 2.41.0.003
 
 - rewrite the inner loop of `infoContentMethod_cpp()` with integer term indices and a two-pointer ancestor intersection, and compute only one triangle when the two term vectors are identical (the `buildGoMatrix()` case). The old path allocated a `std::set<std::string>` for every pair and intersected string sets; a 2000x2000 BP Resnik matrix drops from 6.73 s to 1.23 s against the release build, and from 37.8 s to 1.2 s when both builds use the same compiler flags. Matrices for BP/MF/CC, all four IC measures, symmetric and asymmetric inputs, and root/unknown terms are byte-identical to the previous implementation (2026-12-12, Sat)
