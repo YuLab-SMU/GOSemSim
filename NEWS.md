@@ -1,3 +1,7 @@
+# GOSemSim 2.41.0.005
+
+- score ontology roots as defined values instead of `NA`. A term with zero information content was treated as missing by the compiled IC code, so `goSim(root, root, ...)` returned `NA` for all four measures in BP, MF and CC. Zero IC means `-log(1)` at the root, not absent data: Resnik is now 0, Jiang 1, and Lin and Rel define their 0/0 case as 0. Terms genuinely absent from the IC table (unknown IDs, or no annotation in the species) still return `NA`, and a root paired with an ordinary term now returns a finite score. A regression test covers all three root IDs and both boundary cases (2026-12-14, Sun)
+
 # GOSemSim 2.41.0.004
 
 - key the cached normalized-IC map by the IC vector itself instead of by a short signature. The signature used the ontology, vector length, first and last name and all IC values; two IC vectors with the same values and boundary names but different terms in the middle shared one entry, so the second dataset silently scored with the first one's term set. A slot access on `GOSemSimDATA` returns the same SEXP every time, so the pointer is an exact key at no hashing cost; cached vectors are preserved and released when the eight-entry cache is cleared. Two regression tests cover the collision and the HDO/HPO root terms below (2026-12-12, Sat)

@@ -27,6 +27,9 @@ double go_dist_Resnik( double mica, double ic1, double ic2, double mic )
 double go_dist_Lin( double mica, double ic1, double ic2, double mic )
 {
   // Lin takes common ancestor distances into account.
+  // Both terms at zero IC (e.g. root vs root) leave the ratio undefined;
+  // no shared information means the smallest possible score.
+  if (ic1 + ic2 == 0) return 0.0;
   return 2 * mica / (ic1+ic2);
 }
 
@@ -40,6 +43,7 @@ double go_dist_Rel( double mica, double ic1, double ic2, double mic )
 {
   // mica*mic equals to the original IC value.
   // and exp(-mica*mic) equals to the probability of the term's occurence.
+  if (ic1 + ic2 == 0) return 0.0;
   return 2 * mica/(ic1+ic2) * (1-exp(-mica*mic));
 }
 
@@ -186,7 +190,9 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
   for (std::size_t i = 0; i < n1; i++) {
     const std::string term = (std::string)id1_[i];
     auto it = prep->idx.find(term);
-    if (it != prep->idx.end() && icNorm[it->second] != 0) {
+    // A term with zero IC is valid: the ontology root has IC = -log(1) = 0.
+    // Only terms absent from the IC table (unknown or unannotated) are NA.
+    if (it != prep->idx.end()) {
       qIdx1[i] = it->second;
       qIc1[i] = icNorm[it->second];
     }
@@ -196,7 +202,9 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
   for (std::size_t i = 0; i < n2; i++) {
     const std::string term = (std::string)id2_[i];
     auto it = prep->idx.find(term);
-    if (it != prep->idx.end() && icNorm[it->second] != 0) {
+    // A term with zero IC is valid: the ontology root has IC = -log(1) = 0.
+    // Only terms absent from the IC table (unknown or unannotated) are NA.
+    if (it != prep->idx.end()) {
       qIdx2[i] = it->second;
       qIc2[i] = icNorm[it->second];
     }

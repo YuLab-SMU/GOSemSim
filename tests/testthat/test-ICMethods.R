@@ -47,6 +47,24 @@ test_that("IC based methods work for the other ontologies", {
     }
 })
 
+test_that("root terms score as defined, not NA", {
+    ## IC(root) = -log(1) = 0. A zero score is a real boundary value, not
+    ## missing data: Resnik(root,root) = 0 and Jiang(root,root) = 1.
+    ## Lin and Rel divide 0/0 there; both define it as 0.
+    for (ont in c("BP", "MF", "CC")) {
+        hsGO <- godata(annoDb = "org.Hs.eg.db", ont = ont, computeIC = TRUE)
+        root <- switch(ont, BP = "GO:0008150", MF = "GO:0003674", CC = "GO:0005575")
+        expect_equal(goSim(root, root, hsGO, "Resnik"), 0)
+        expect_equal(goSim(root, root, hsGO, "Jiang"), 1)
+        expect_equal(goSim(root, root, hsGO, "Lin"), 0)
+        expect_equal(goSim(root, root, hsGO, "Rel"), 0)
+    }
+
+    hsGO <- godata(annoDb = "org.Hs.eg.db", ont = "BP", computeIC = TRUE)
+    expect_true(is.na(goSim("GO:9999999", "GO:9999999", hsGO, "Resnik")))
+    expect_true(is.finite(goSim("GO:0008150", "GO:0006954", hsGO, "Resnik")))
+})
+
 test_that("the prepared IC cache does not mix different term universes", {
     ## Two IC vectors with equal values and equal first/last names used to
     ## share one cache entry, so the second one silently reused the first
@@ -86,21 +104,22 @@ test_that("repeated IC calls reuse the prepared map without changing results", {
     }
 })
 
-test_that("IC matrices keep NA for root and unknown terms on both triangles", {
+test_that("IC matrices mirror both triangles for valid and invalid terms", {
     ## The symmetric fast path computes only one triangle and mirrors it.
-    ## An invalid term must still produce NA on the mirrored side, not the
-    ## zero that an untouched R matrix cell would hold.
+    ## An unknown term must still produce NA on the mirrored side, not the
+    ## zero that an untouched R matrix cell would hold. The root is valid
+    ## (IC = 0) and must be mirrored as a real score instead.
     hsGO <- godata(annoDb = "org.Hs.eg.db", ont = "BP", computeIC = TRUE)
     go <- c("GO:0006954", "GO:0008150", "GO:9999999")
 
     m <- termSim(go, go, hsGO, method = "Resnik")
-    expect_true(is.na(m[1, 2]))
-    expect_true(is.na(m[2, 1]))
+    expect_true(is.finite(m[1, 2]))
+    expect_equal(m[1, 2], m[2, 1])
     expect_true(is.na(m[1, 3]))
     expect_true(is.na(m[3, 1]))
 
     m2 <- termSim(go, head(go, 1), hsGO, method = "Resnik")
-    expect_true(is.na(m2[2, 1]))
+    expect_true(is.finite(m2[2, 1]))
     expect_true(is.na(m2[3, 1]))
 })
 
