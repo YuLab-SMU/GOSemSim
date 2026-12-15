@@ -1,4 +1,6 @@
-# GOSemSim 2.41.0.006
+# GOSemSim 2.41.0.007
+
+- read the MeSH tree table through the exported `meshes::mesh_tree()` accessor in `wangMethod()`/`wangMethod_internal()` instead of fetching the internal `.meshesEnv` object from the global environment; a regression test covers MeSH Wang similarity via the `hsamd` data (2026-12-15, Tue)
 
 - normalize `NULL` ancestors from `meshes:::getAncestors()` to empty vectors in the MeSH branch of `infoContentMethod()`. Tree-root descriptors (e.g. D009420 "Nervous System") own no meshtbl rows, so `getAncestors()` returned `NULL`, which the compiled IC code rejects with "Expecting a string vector" and crashed `geneSim()` whenever such a term was in the input. An empty ancestor list is already handled by the compiled path (the term still gets its own IC-based score, `NA` only when absent from the IC table), so matrices for terms with proper ancestors are unchanged (2026-12-15, Tue)
 

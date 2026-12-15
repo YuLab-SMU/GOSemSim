@@ -7,8 +7,7 @@ wangMethod <- function(t1, t2, ont) {
     } else if (is_supported_do(ont)) {
         rel_df <- get_rel_df(ont)
     } else {
-        .meshesEnv <- get(".meshesEnv", envir=.GlobalEnv)
-        rel_df <- get("meshtbl", envir=.meshesEnv)
+        rel_df <- meshes::mesh_tree()
     }
 
     terms <- unique(c(t1, t2))
@@ -76,8 +75,7 @@ wangMethod_internal <- function(ID1, ID2, ont="BP") {
     } else if (is_supported_do(ont)) {
         rel_df <- get_rel_df(ont)
     } else {
-        .meshesEnv <- get(".meshesEnv", envir=.GlobalEnv)
-        rel_df <- get("meshtbl", envir=.meshesEnv)
+        rel_df <- meshes::mesh_tree()
     } 
     
     

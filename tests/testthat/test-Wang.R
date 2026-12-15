@@ -26,3 +26,15 @@ test_that("Wang semantic value cache is ontology-specific", {
     expect_equal(unname(mf_sv["GO:mf_parent"]), 0.8)
     expect_true(is.na(mf_sv["GO:bp_parent"]))
 })
+
+test_that("Wang's method reads the MeSH tree through the meshes accessor", {
+    skip_if_not_installed("meshes")
+    library(meshes)
+    data(hsamd, package = "meshes")
+
+    x <- termSim("D000005", "D000005", hsamd, method = "Wang")
+    expect_equal(unname(x[1, 1]), 1)
+
+    y <- termSim("D000005", "D004312", hsamd, method = "Wang")
+    expect_true(is.finite(y[1, 1]) && y[1, 1] >= 0 && y[1, 1] <= 1)
+})
