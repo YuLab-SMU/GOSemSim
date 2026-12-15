@@ -46,6 +46,12 @@ infoContentMethod <- function(ID1,
         mesh_getAnc <- eval(parse(text="meshes:::getAncestors"))
         .anc <- lapply(union(ID1, ID2), mesh_getAnc)
         names(.anc) <- union(ID1, ID2)
+        ## getAncestors() returns NULL for terms with no ancestors (e.g. the
+        ## tree-root descriptors such as D009420 "Nervous System", or IDs not
+        ## in meshtbl); the compiled IC code needs a string vector per term,
+        ## so normalize NULL to an empty vector. Term-level IC lookups still
+        ## decide NA vs 0 downstream, so this only prevents the crash.
+        .anc <- lapply(.anc, function(a) if (is.null(a)) character(0) else a)
     }
     return ( infoContentMethod_cpp( ID1, ID2,
                  .anc, IC,

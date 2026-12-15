@@ -158,3 +158,25 @@ test_that("every annotated term gets an IC", {
         expect_true(all(is.finite(hsGO@IC[annotated])))
     }
 })
+
+test_that("MeSH terms without ancestors no longer crash the IC code", {
+    ## meshes:::getAncestors() used to return NULL for terms that own no
+    ## meshtbl rows -- tree-root descriptors (D009420 "Nervous System" and
+    ## friends) and IDs dropped from the current MeSH release (D019582). The
+    ## compiled infoContentMethod_cpp() requires a string vector per term and
+    ## crashed with "Expecting a string vector: [type=NULL]" whenever such a
+    ## term entered geneSim()/meshSim(). The MeSH branch now normalizes NULL
+    ## to character(0); the term itself still gets its IC lookup, so an
+    ## unknown term scores NA instead of crashing.
+    skip_if_not_installed("meshes")
+    library(meshes)
+    data(hsamd, package = "meshes")
+
+    terms <- c(names(hsamd@IC)[1], "D009420", "D019582")
+    expect_no_error(m <- termSim(terms, terms, hsamd, method = "Resnik"))
+    expect_equal(dim(m), c(3L, 3L))
+    expect_true(is.finite(m[1, 1]))
+    expect_true(is.na(m["D009420", terms[1]]))
+    expect_true(is.na(m["D019582", terms[1]]))
+    expect_equal(m["D009420", terms[1]], m[terms[1], "D009420"])
+})

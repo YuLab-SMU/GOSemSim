@@ -1,3 +1,7 @@
+# GOSemSim 2.41.0.006
+
+- normalize `NULL` ancestors from `meshes:::getAncestors()` to empty vectors in the MeSH branch of `infoContentMethod()`. Tree-root descriptors (e.g. D009420 "Nervous System") own no meshtbl rows, so `getAncestors()` returned `NULL`, which the compiled IC code rejects with "Expecting a string vector" and crashed `geneSim()` whenever such a term was in the input. An empty ancestor list is already handled by the compiled path (the term still gets its own IC-based score, `NA` only when absent from the IC table), so matrices for terms with proper ancestors are unchanged (2026-12-15, Tue)
+
 # GOSemSim 2.41.0.005
 
 - score ontology roots as defined values instead of `NA`. A term with zero information content was treated as missing by the compiled IC code, so `goSim(root, root, ...)` returned `NA` for all four measures in BP, MF and CC. Zero IC means `-log(1)` at the root, not absent data: Resnik is now 0, Jiang 1, and Lin and Rel define their 0/0 case as 0. Terms genuinely absent from the IC table (unknown IDs, or no annotation in the species) still return `NA`, and a root paired with an ordinary term now returns a finite score. A regression test covers all three root IDs and both boundary cases (2026-12-14, Sun)
