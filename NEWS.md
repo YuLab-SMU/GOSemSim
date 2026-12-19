@@ -1,11 +1,9 @@
-# GOSemSim 2.41.0.007
+# GOSemSim 2.41.1
 
+- build the GO graph used by the Wang method from the installed 'GO.db' instead of the `gotbl` table shipped in `data/`. That table was last rebuilt in 2021: terms added to GO since then had no entry and scored 0 against every other term, including their own parent, and edges whose relationship had changed kept the old one (#53, 2026-12-19, Sat)
+- keep the maximum semantic contribution over all paths in `getSV()` instead of the first path reached, as the Wang method defines `S(t) = max(w * S(t'))`. The old level-by-level walk discarded a larger value found later (#53, 2026-12-19, Sat)
 - read the MeSH tree table through the exported `meshes::mesh_tree()` accessor in `wangMethod()`/`wangMethod_internal()` instead of fetching the internal `.meshesEnv` object from the global environment; a regression test covers MeSH Wang similarity via the `hsamd` data (2026-12-15, Tue)
-
 - normalize `NULL` ancestors from `meshes:::getAncestors()` to empty vectors in the MeSH branch of `infoContentMethod()`. Tree-root descriptors (e.g. D009420 "Nervous System") own no meshtbl rows, so `getAncestors()` returned `NULL`, which the compiled IC code rejects with "Expecting a string vector" and crashed `geneSim()` whenever such a term was in the input. An empty ancestor list is already handled by the compiled path (the term still gets its own IC-based score, `NA` only when absent from the IC table), so matrices for terms with proper ancestors are unchanged (2026-12-15, Tue)
-
-# GOSemSim 2.41.0.005
-
 - score ontology roots as defined values instead of `NA`. A term with zero information content was treated as missing by the compiled IC code, so `goSim(root, root, ...)` returned `NA` for all four measures in BP, MF and CC. Zero IC means `-log(1)` at the root, not absent data: Resnik is now 0, Jiang 1, and Lin and Rel define their 0/0 case as 0. Terms genuinely absent from the IC table (unknown IDs, or no annotation in the species) still return `NA`, and a root paired with an ordinary term now returns a finite score. A regression test covers all three root IDs and both boundary cases (2026-12-14, Sun)
 
 # GOSemSim 2.41.0.004
@@ -13,9 +11,6 @@
 - key the cached normalized-IC map by the IC vector itself instead of by a short signature. The signature used the ontology, vector length, first and last name and all IC values; two IC vectors with the same values and boundary names but different terms in the middle shared one entry, so the second dataset silently scored with the first one's term set. A slot access on `GOSemSimDATA` returns the same SEXP every time, so the pointer is an exact key at no hashing cost; cached vectors are preserved and released when the eight-entry cache is cleared. Two regression tests cover the collision and the HDO/HPO root terms below (2026-12-12, Sat)
 - zero the root term for HDO (`DOID:4`) and HPO (`HP:0000001`) in the IC measures. Both ontologies used to fall through to a branch that zeroed a term named `all`, leaving the real root with positive IC: with synthetic IC `root=1, A=2, B=2`, `Resnik(A,B)` was 0.5 instead of 0. The other five ontologies keep their existing root handling (2026-12-12, Sat)
 - drop the unused `term_set_t` alias left over from the old string-set intersection (2026-12-12, Sat)
-
-# GOSemSim 2.41.0.003
-
 - rewrite the inner loop of `infoContentMethod_cpp()` with integer term indices and a two-pointer ancestor intersection, and compute only one triangle when the two term vectors are identical (the `buildGoMatrix()` case). The old path allocated a `std::set<std::string>` for every pair and intersected string sets; a 2000x2000 BP Resnik matrix drops from 6.73 s to 1.23 s against the release build, and from 37.8 s to 1.2 s when both builds use the same compiler flags. Matrices for BP/MF/CC, all four IC measures, symmetric and asymmetric inputs, and root/unknown terms are byte-identical to the previous implementation (2026-12-12, Sat)
 - cache the normalized-IC map built inside `infoContentMethod_cpp()` and reuse it across calls with the same ontology and IC vector. It was rebuilt over all ~2.4e4 BP terms on every `goSim()`/`termSim()` call, costing ~3.26 ms of a ~3.3 ms call; the cached signature costs ~0.24 ms per call, so repeated single-term calls are much faster: 100 `goSim(Resnik)` calls drop from ~0.55 s to 0.17 s in an installed build. The cache is capped at 8 entries, and term-level matrices are byte-identical to the uncached path (2026-12-12, Sat)
 - speed up the cold-cache construction of the offspring index used by `computeIC()`: `getOffspringIdx()` resolved every offspring ID with a per-term character lookup into a named vector, scanning all ~2.4e4 names for each of ~5e5 lookups (~20 s for BP on first use). IDs are now resolved in one vectorised `match()` and regrouped with `split()`; the resulting index is identical, and the same build takes 0.5 s on a cold cache (about 40x faster), cutting a cold `godata(..., computeIC = TRUE)` from ~28 s to ~8 s (2026-12-12, Sat)
@@ -206,4 +201,3 @@
 
 - return NA for deprecated IDs (2018-01-09, Fri)
   - <https://support.bioconductor.org/p/105822/#105840>
-
