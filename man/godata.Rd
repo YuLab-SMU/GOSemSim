@@ -11,7 +11,8 @@ godata(
   ont,
   computeIC = TRUE,
   processTCSS = FALSE,
-  cutoff = NULL
+  cutoff = NULL,
+  closure = c("auto", "direct", "preclosed")
 )
 }
 \arguments{
@@ -33,6 +34,10 @@ can be OrgDb, a 'GSON' object of GO annotations (e.g. the output of
 
 \item{cutoff}{topology cutoff for TCSS subgraph construction. If \code{NULL},
 empirical defaults are used; users can estimate a cutoff with \code{\link[=tcss_cutoff]{tcss_cutoff()}}.}
+
+\item{closure}{how \code{godata()} handles indirect ancestor annotations in \code{annoDb}:
+\code{"auto"} (default) detects transitively pre-closed inputs and removes redundant ancestor rows from \code{geneAnno} and before scoring \code{IC};
+\code{"direct"} uses \code{annoDb} as supplied; \code{"preclosed"} always performs ancestor reduction.}
 }
 \value{
 GOSemSimDATA object

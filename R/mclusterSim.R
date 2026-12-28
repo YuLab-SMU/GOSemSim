@@ -21,19 +21,15 @@
 #' @author Guangchuang Yu <https://yulab-smu.top>
 mclusterSim <- function(clusters, semData, measure="Wang", drop="IEA", combine="BMA",
                         BPPARAM = NULL) {
-    n <- length(clusters)
-    cluster_gos <- list()
-    for (i in 1:n) {
-        cluster_gos[[i]] <- sapply(clusters[[i]], gene2GO, semData, dropCodes = drop)
-    }
+    u_all <- unique(as.character(unlist(clusters, use.names = FALSE)))
+    gmap <- genes2GO(u_all, godata = semData, dropCodes = drop)
+    cluster_gos <- lapply(clusters, function(cl) {
+        gos <- unlist(gmap[as.character(cl)], use.names = FALSE)
+        gos[!is.na(gos)]
+    })
 
     uniqueGO <- uniqueGOFrom(cluster_gos)
     go_matrix <- buildGoMatrix(uniqueGO, semData, measure)
-
-    cluster_gos <- lapply(cluster_gos, function(gos) {
-        gos <- unlist(gos)
-        gos[!is.na(gos)]
-    })
 
     labels <- names(clusters)
     if (is.null(labels) || all(is.na(labels)) || all(labels == "")) {

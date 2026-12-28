@@ -16,10 +16,10 @@
 #' clusterSim(cluster1, cluster2, semData = d, measure = "Wang")
 #' @author Guangchuang Yu <https://yulab-smu.top>
 clusterSim <- function(cluster1, cluster2, semData, measure="Wang", drop="IEA", combine="BMA") {
-    cgo1 <- sapply(cluster1, gene2GO, semData, dropCodes = drop)
-    cgo2 <- sapply(cluster2, gene2GO, semData, dropCodes = drop)
-    cgo1 <- unlist(cgo1)
-    cgo2 <- unlist(cgo2)
+    u_all <- unique(as.character(c(cluster1, cluster2)))
+    gmap <- genes2GO(u_all, godata = semData, dropCodes = drop)
+    cgo1 <- unlist(gmap[as.character(cluster1)], use.names = FALSE)
+    cgo2 <- unlist(gmap[as.character(cluster2)], use.names = FALSE)
     res <- mgoSim(cgo1, cgo2, semData, measure = measure, combine = combine)
     return(res)
 }

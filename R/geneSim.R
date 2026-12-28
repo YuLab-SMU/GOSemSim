@@ -14,8 +14,9 @@
 #' geneSim("241", "251", semData = d, measure = "Wang")
 #' @author Guangchuang Yu <https://yulab-smu.top>
 geneSim <- function(gene1, gene2, semData, measure="Wang", drop="IEA", combine="BMA") {
-    go1 <- gene2GO(gene1, semData, dropCodes = drop)
-    go2 <- gene2GO(gene2, semData, dropCodes = drop)
+    gos <- genes2GO(c(gene1, gene2), godata = semData, dropCodes = drop)
+    go1 <- gos[[1L]]
+    go2 <- gos[[2L]]
     if (length(go1) == 0 || length(go2) == 0)
         return(NA)
     res <- mgoSim(go1, go2, semData = semData, measure = measure, combine = combine)

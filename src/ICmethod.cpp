@@ -1,4 +1,5 @@
 #include <Rcpp.h>
+#include <Rmath.h>
 #include <algorithm>
 #include <unordered_map>
 #include <utility>
@@ -271,3 +272,172 @@ Rcpp::NumericMatrix infoContentMethod_cpp(
   }
   return res;
 }
+
+static int parse_combine_mode(const std::string& combine_) {
+  if (combine_ == "BMA" || combine_ == "rcmax.avg") return 0;
+  if (combine_ == "rcmax") return 1;
+  if (combine_ == "max") return 2;
+  if (combine_ == "avg") return 3;
+  throw std::runtime_error("Unknown combine method: " + combine_);
+}
+
+static double combine_submatrix_core(
+  const double* mat,
+  std::size_t nr_mat,
+  const int* r_idx,
+  std::size_t nr,
+  const int* c_idx,
+  std::size_t nc,
+  int mode,
+  std::vector<double>& row_max,
+  std::vector<unsigned char>& row_has
+) {
+  if (nr == 0 || nc == 0) return NA_REAL;
+
+  if (mode == 2 || mode == 3) {
+    long double total_sum = 0.0L;
+    double gmax = R_NegInf;
+    std::size_t valid_cnt = 0;
+    for (std::size_t b = 0; b < nc; ++b) {
+      const double* col_ptr = mat + (std::size_t)c_idx[b] * nr_mat;
+      for (std::size_t a = 0; a < nr; ++a) {
+        const double v = col_ptr[r_idx[a]];
+        if (!ISNAN(v)) {
+          ++valid_cnt;
+          total_sum += (long double)v;
+          if (v > gmax) gmax = v;
+        }
+      }
+    }
+    if (valid_cnt == 0) return NA_REAL;
+    return (mode == 2) ? gmax : ((double)(total_sum / (long double)valid_cnt));
+  }
+
+  if (row_max.size() < nr) {
+    row_max.resize(nr);
+    row_has.resize(nr);
+  }
+  std::fill(row_has.begin(), row_has.begin() + nr, 0);
+
+  long double sum_col_max = 0.0L;
+  std::size_t eff_c = 0;
+  std::size_t valid_cnt = 0;
+
+  for (std::size_t b = 0; b < nc; ++b) {
+    const double* col_ptr = mat + (std::size_t)c_idx[b] * nr_mat;
+    double cmax = R_NegInf;
+    bool chas = false;
+    for (std::size_t a = 0; a < nr; ++a) {
+      const double v = col_ptr[r_idx[a]];
+      if (!ISNAN(v)) {
+        ++valid_cnt;
+        if (!chas || v > cmax) {
+          cmax = v;
+          chas = true;
+        }
+        if (!row_has[a] || v > row_max[a]) {
+          row_max[a] = v;
+          row_has[a] = 1;
+        }
+      }
+    }
+    if (chas) {
+      ++eff_c;
+      sum_col_max += (long double)cmax;
+    }
+  }
+
+  if (valid_cnt == 0) return NA_REAL;
+
+  long double sum_row_max = 0.0L;
+  std::size_t eff_r = 0;
+  for (std::size_t a = 0; a < nr; ++a) {
+    if (row_has[a]) {
+      ++eff_r;
+      sum_row_max += (long double)row_max[a];
+    }
+  }
+
+  return (mode == 0)
+    ? (((double)sum_row_max + (double)sum_col_max) / (double)(eff_r + eff_c))
+    : std::max((double)sum_row_max / (double)eff_r, (double)sum_col_max / (double)eff_c);
+}
+
+// [[Rcpp::export]]
+double combineScores_cpp(
+  const Rcpp::NumericMatrix& mat_,
+  const std::string& combine_
+) {
+  const int mode = parse_combine_mode(combine_);
+  const std::size_t nr = mat_.nrow();
+  const std::size_t nc = mat_.ncol();
+  if (nr == 0 || nc == 0) return NA_REAL;
+
+  std::vector<int> r_idx(nr);
+  std::vector<int> c_idx(nc);
+  for (std::size_t a = 0; a < nr; ++a) r_idx[a] = (int)a;
+  for (std::size_t b = 0; b < nc; ++b) c_idx[b] = (int)b;
+
+  std::vector<double> row_max(nr);
+  std::vector<unsigned char> row_has(nr);
+  return combine_submatrix_core(
+    REAL(mat_), nr, r_idx.data(), nr, c_idx.data(), nc, mode, row_max, row_has
+  );
+}
+
+// [[Rcpp::export]]
+Rcpp::NumericMatrix pairwiseCombine_cpp(
+  const Rcpp::NumericMatrix& go_mat_,
+  const Rcpp::List& gos_idx_,
+  const std::string& combine_
+) {
+  const int mode = parse_combine_mode(combine_);
+  const std::size_t n = gos_idx_.size();
+  const std::size_t nr_mat = go_mat_.nrow();
+  const std::size_t nc_mat = go_mat_.ncol();
+  const std::size_t max_dim = std::min(nr_mat, nc_mat);
+
+  std::vector< std::vector<int> > idx_vec(n);
+  std::size_t max_len = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    SEXP el = gos_idx_[i];
+    if (Rf_isNull(el)) continue;
+    Rcpp::IntegerVector iv(el);
+    std::vector<int>& dst = idx_vec[i];
+    dst.reserve(iv.size());
+    for (R_xlen_t k = 0; k < iv.size(); ++k) {
+      const int v = iv[k];
+      if (v != NA_INTEGER && v >= 1 && (std::size_t)v <= max_dim) {
+        dst.push_back(v - 1);
+      }
+    }
+    if (dst.size() > max_len) max_len = dst.size();
+  }
+
+  Rcpp::NumericMatrix out(n, n);
+  std::fill(out.begin(), out.end(), NA_REAL);
+  if (nr_mat == 0 || nc_mat == 0 || max_len == 0) {
+    return out;
+  }
+
+  std::vector<double> row_max(max_len);
+  std::vector<unsigned char> row_has(max_len);
+  const double* mat_ptr = REAL(go_mat_);
+
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::vector<int>& gi = idx_vec[i];
+    if (gi.empty()) continue;
+    for (std::size_t j = 0; j <= i; ++j) {
+      const std::vector<int>& gj = idx_vec[j];
+      if (gj.empty()) continue;
+      const double s = combine_submatrix_core(
+        mat_ptr, nr_mat, gi.data(), gi.size(), gj.data(), gj.size(),
+        mode, row_max, row_has
+      );
+      out(i, j) = s;
+      out(j, i) = s;
+    }
+  }
+  return out;
+}
+
