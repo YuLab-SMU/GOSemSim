@@ -5,3 +5,11 @@ infoContentMethod_cpp <- function(id1_, id2_, anc_, ic_, method_, ont_) {
     .Call('_GOSemSim_infoContentMethod_cpp', PACKAGE = 'GOSemSim', id1_, id2_, anc_, ic_, method_, ont_)
 }
 
+combineScores_cpp <- function(mat_, combine_) {
+    .Call('_GOSemSim_combineScores_cpp', PACKAGE = 'GOSemSim', mat_, combine_)
+}
+
+pairwiseCombine_cpp <- function(go_mat_, gos_idx_, combine_) {
+    .Call('_GOSemSim_pairwiseCombine_cpp', PACKAGE = 'GOSemSim', go_mat_, gos_idx_, combine_)
+}
+

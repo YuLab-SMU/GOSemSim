@@ -26,36 +26,24 @@ mgeneSim <- function(genes, semData, measure="Wang", drop="IEA", combine="BMA", 
                      BPPARAM = NULL) {
     genes <- unique(as.character(genes))
     n <- length(genes)
-    scores <- matrix(NA, nrow=n, ncol=n)
-    rownames(scores) <- genes
-    colnames(scores) <- genes
-
-    gos <- lapply(genes, gene2GO, godata = semData, dropCodes = drop)
+    gos <- genes2GO(genes, godata = semData, dropCodes = drop)
     uniqueGO <- uniqueGOFrom(gos)
-    go_matrix <- buildGoMatrix(uniqueGO, semData, measure)
-    if (!is.null(BPPARAM)) {
-        scores <- pairwiseCombineMatrix(genes, gos, go_matrix, combine, BPPARAM = BPPARAM)
-        removeRowNA <- rowSums(!is.na(scores)) > 0
-        removeColNA <- colSums(!is.na(scores)) > 0
-        return(scores[removeRowNA, removeColNA, drop = FALSE])
+    go_matrix <- if (length(uniqueGO) == 0L) {
+        matrix(numeric(0), nrow = 0L, ncol = 0L)
+    } else {
+        buildGoMatrix(uniqueGO, semData, measure)
     }
 
-    if (verbose) {
-      cnt <- 1
-      pb <- txtProgressBar(min=0, max=sum(1:n), style=3)
-    }
-    for (i in seq_along(genes)) {
-        for (j in seq_len(i)){
-            if (verbose) {
-                setTxtProgressBar(pb, cnt)
-                cnt <- cnt + 1
-            }
-            scores[i, j] <- subsetCombine(go_matrix, gos[[i]], gos[[j]], combine)
-            scores[j, i] <- scores[i, j]
-        }
-    }
-    if (verbose)
+    if (verbose && is.null(BPPARAM) && n > 0L) {
+        total_pairs <- max(1L, as.integer(n * (n + 1) / 2))
+        pb <- txtProgressBar(min = 0L, max = total_pairs, style = 3L)
+        scores <- pairwiseCombineMatrix(genes, gos, go_matrix, combine, BPPARAM = NULL)
+        setTxtProgressBar(pb, total_pairs)
         close(pb)
+    } else {
+        scores <- pairwiseCombineMatrix(genes, gos, go_matrix, combine, BPPARAM = BPPARAM)
+    }
+
     removeRowNA <- rowSums(!is.na(scores)) > 0
     removeColNA <- colSums(!is.na(scores)) > 0
     return(scores[removeRowNA, removeColNA, drop = FALSE])

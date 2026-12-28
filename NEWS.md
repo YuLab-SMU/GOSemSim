@@ -1,5 +1,9 @@
-# GOSemSim 2.41.1
+# GOSemSim 2.41.1.001
 
+- detect transitively pre-closed GO annotations (such as `clusterProfiler::gson_GO()` querying `GOALL` or `read.gaf(..., add_indirect_GO = TRUE)`) in `godata(..., closure = c("auto", "direct", "preclosed"))` / `computeIC()` and remove redundant ancestor rows via direct-parent DAG reduction (with full-ancestor fallback on partially closed inputs) from `geneAnno` (stratified by `EVIDENCE` when present) and before scoring `IC`, eliminating both shared-ancestor BMA distortion and systematic IC inflation while leaving direct `OrgDb` annotations unchanged (#44, 2026-12-28, Mon)
+- keep the `EVIDENCE` column and exclude negative `NOT` qualifiers (with `quote = ""` unquoted GAF 2.2 parsing) in `read.gaf()`, support both `(GO, GENE)` and `(GENE, GO)` layouts with `EVIDENCE` propagation in `buildGOmap()`, preserve optional `evidence` in `parse_gson()`, add `read.eggnog()` for `eggNOG-mapper` v1/v2 `.emapper.annotations` files, vectorise gene-to-GO lookup via `genes2GO()`, and replace the R `as.data.frame()` score-combination loop in `combineScores()`, `mgeneSim()`, and `mclusterSim()` with compiled C++ `combineScores_cpp()` / `pairwiseCombine_cpp()` (#44, 2026-12-28, Mon)
+
+# GOSemSim 2.41.1
 - build the GO graph used by the Wang method from the installed 'GO.db' instead of the `gotbl` table shipped in `data/`. That table was last rebuilt in 2021: terms added to GO since then had no entry and scored 0 against every other term, including their own parent, and edges whose relationship had changed kept the old one (#53, 2026-12-19, Sat)
 - keep the maximum semantic contribution over all paths in `getSV()` instead of the first path reached, as the Wang method defines `S(t) = max(w * S(t'))`. The old level-by-level walk discarded a larger value found later (#53, 2026-12-19, Sat)
 - read the MeSH tree table through the exported `meshes::mesh_tree()` accessor in `wangMethod()`/`wangMethod_internal()` instead of fetching the internal `.meshesEnv` object from the global environment; a regression test covers MeSH Wang similarity via the `hsamd` data (2026-12-15, Tue)

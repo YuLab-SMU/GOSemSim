@@ -17,7 +17,7 @@ parse_gff(file, asis = FALSE, add_indirect_GO = FALSE)
 \item{add_indirect_GO}{whether to add indirect GO annotation}
 }
 \value{
-A data.frame. Original table if 'asis' works, otherwise contains 3 conlumns of 'GENE', 'GO' and 'ONTOLOGY'
+A data.frame. Original table if 'asis' works, otherwise contains 4 columns of 'GENE', 'GO', 'EVIDENCE' and 'ONTOLOGY'
 }
 \description{
 parse GAF files

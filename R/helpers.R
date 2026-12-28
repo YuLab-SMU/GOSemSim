@@ -20,38 +20,50 @@ pairwiseCombineMatrix <- function(labels, golist, go_matrix, combine, BPPARAM = 
         rownames(scores) <- labels
         colnames(scores) <- labels
     }
-
-    compute_pair <- function(idx) {
-        if (length(idx) == 1) {
-            i <- idx
-            j <- idx
-        } else {
-            i <- idx[1]
-            j <- idx[2]
-        }
-
-        gos1 <- golist[[i]]
-        gos2 <- golist[[j]]
-        if (length(gos1) == 0 || length(gos2) == 0) {
-            return(list(i = i, j = j, score = NA_real_))
-        }
-        list(i = i, j = j, score = subsetCombine(go_matrix, gos1, gos2, combine))
+    if (n == 0L || !is.matrix(go_matrix) || nrow(go_matrix) == 0L || ncol(go_matrix) == 0L) {
+        return(scores)
     }
 
+    if (!is.double(go_matrix)) {
+        storage.mode(go_matrix) <- "double"
+    }
+    rn <- rownames(go_matrix)
+    gos_idx <- lapply(golist, function(g) {
+        if (length(g) == 0L) return(integer(0))
+        idx <- match(g, rn)
+        idx[!is.na(idx)]
+    })
+
     if (is.null(BPPARAM)) {
-        for (i in seq_len(n)) {
-            for (j in seq_len(i)) {
-                x <- compute_pair(c(i, j))
-                scores[x$i, x$j] <- x$score
-                scores[x$j, x$i] <- x$score
-            }
+        scores <- round(pairwiseCombine_cpp(go_matrix, gos_idx, as.character(combine)[1L]), digits = 3)
+        if (!is.null(labels)) {
+            rownames(scores) <- labels
+            colnames(scores) <- labels
         }
         return(scores)
     }
 
+    compute_pair <- function(idx) {
+        if (length(idx) == 1L) {
+            i <- idx
+            j <- idx
+        } else {
+            i <- idx[1L]
+            j <- idx[2L]
+        }
+
+        gi <- gos_idx[[i]]
+        gj <- gos_idx[[j]]
+        if (length(gi) == 0L || length(gj) == 0L) {
+            return(list(i = i, j = j, score = NA_real_))
+        }
+        sc <- round(combineScores_cpp(go_matrix[gi, gj, drop = FALSE], as.character(combine)[1L]), digits = 3)
+        list(i = i, j = j, score = sc)
+    }
+
     pair_index <- as.list(seq_len(n))
-    if (n > 1) {
-        pair_index <- c(pair_index, utils::combn(seq_len(n), 2, simplify = FALSE))
+    if (n > 1L) {
+        pair_index <- c(pair_index, utils::combn(seq_len(n), 2L, simplify = FALSE))
     }
     rlang::check_installed("BiocParallel", "for parallel pairwise similarity calculation")
     res <- BiocParallel::bplapply(pair_index, compute_pair, BPPARAM = BPPARAM)

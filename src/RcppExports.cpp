@@ -26,9 +26,36 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// combineScores_cpp
+double combineScores_cpp(const Rcpp::NumericMatrix& mat_, const std::string& combine_);
+RcppExport SEXP _GOSemSim_combineScores_cpp(SEXP mat_SEXP, SEXP combine_SEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type mat_(mat_SEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type combine_(combine_SEXP);
+    rcpp_result_gen = Rcpp::wrap(combineScores_cpp(mat_, combine_));
+    return rcpp_result_gen;
+END_RCPP
+}
+// pairwiseCombine_cpp
+Rcpp::NumericMatrix pairwiseCombine_cpp(const Rcpp::NumericMatrix& go_mat_, const Rcpp::List& gos_idx_, const std::string& combine_);
+RcppExport SEXP _GOSemSim_pairwiseCombine_cpp(SEXP go_mat_SEXP, SEXP gos_idx_SEXP, SEXP combine_SEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type go_mat_(go_mat_SEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type gos_idx_(gos_idx_SEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type combine_(combine_SEXP);
+    rcpp_result_gen = Rcpp::wrap(pairwiseCombine_cpp(go_mat_, gos_idx_, combine_));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_GOSemSim_infoContentMethod_cpp", (DL_FUNC) &_GOSemSim_infoContentMethod_cpp, 6},
+    {"_GOSemSim_combineScores_cpp", (DL_FUNC) &_GOSemSim_combineScores_cpp, 2},
+    {"_GOSemSim_pairwiseCombine_cpp", (DL_FUNC) &_GOSemSim_pairwiseCombine_cpp, 3},
     {NULL, NULL, 0}
 };
 

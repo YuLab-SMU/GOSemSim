@@ -14,13 +14,21 @@
 #' `computeIC = TRUE`, which is enabled automatically when `processTCSS = TRUE`.
 #' @param cutoff topology cutoff for TCSS subgraph construction. If `NULL`,
 #' empirical defaults are used; users can estimate a cutoff with [tcss_cutoff()].
+#' @param closure how `godata()` handles indirect ancestor annotations in `annoDb`:
+#' `"auto"` (default) detects transitively pre-closed inputs (such as
+#' `clusterProfiler::gson_GO()` or `read.gaf(..., add_indirect_GO = TRUE)`) and
+#' removes redundant ancestor rows from `geneAnno` and before scoring `IC`;
+#' `"direct"` uses `annoDb` as supplied; `"preclosed"` always performs ancestor
+#' reduction.
 #' @return GOSemSimDATA object
 #' @export
 #' @importFrom methods new
 #' @author Guangchuang Yu
 godata <- function(OrgDb=NULL, annoDb=NULL, keytype = "ENTREZID",
-                   ont, computeIC = TRUE, processTCSS = FALSE, cutoff = NULL) {
+                   ont, computeIC = TRUE, processTCSS = FALSE, cutoff = NULL,
+                   closure = c("auto", "direct", "preclosed")) {
     if (processTCSS) computeIC <- TRUE
+    closure <- match.arg(closure)
 
     ont <- toupper(ont)
     ont <- match.arg(ont, supported_GO())
@@ -51,9 +59,14 @@ godata <- function(OrgDb=NULL, annoDb=NULL, keytype = "ENTREZID",
     }
 
     goAnno <- goAnno[goAnno$ONTOLOGY == ont, ]
+    if (closure != "direct") {
+        goAnno <- declose_goAnno(goAnno, ont = ont, closure = closure,
+                                 by_evidence = TRUE, verbose = TRUE)
+        attr(goAnno, "was_declosed") <- NULL
+    }
     if (computeIC) {
         message("preparing IC data...")
-        IC <- computeIC(goAnno, ont)
+        IC <- computeIC(goAnno, ont, closure = "direct", verbose = FALSE)
         if (processTCSS) {
             message("preparing TCSS data...")
             tcssdata <- process_tcss(ont, IC = IC, cutoff = cutoff)
@@ -92,6 +105,10 @@ check_goAnno <- function(goAnno) {
       warning("annoDb as a data.frame should have at least 3 columns: GENE, GO and ONTOLOGY. Assuming the first column is GENE ID.")
   }
 
+  if ("evidence" %in% names(goAnno) && !"EVIDENCE" %in% names(goAnno)) {
+      names(goAnno)[names(goAnno) == "evidence"] <- "EVIDENCE"
+  }
+
   return(goAnno)
 }
 
@@ -120,6 +137,17 @@ parse_gson <- function(gson) {
   if (any(drop)) {
     warning("dropped ", sum(drop),
             " annotation(s) whose GO ID is not found in 'GO.db'.")
+  }
+
+  ev_idx <- which(tolower(names(gsid2gene)) == "evidence")
+  if (length(ev_idx) >= 1L) {
+    return(data.frame(
+      GENE = as.character(gsid2gene[[2]])[keep][!drop],
+      GO = GO[keep][!drop],
+      EVIDENCE = as.character(gsid2gene[[ev_idx[1L]]])[keep][!drop],
+      ONTOLOGY = unname(ont[!drop]),
+      stringsAsFactors = FALSE
+    ))
   }
 
   data.frame(
